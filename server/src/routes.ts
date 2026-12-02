@@ -65,11 +65,12 @@ apiRouter.post("/chat", async (req, res) => {
     console.error("Gemini error:", err);
     const invalidApiKey =
       err instanceof ApiError &&
-      err.status === 400 &&
-      err.message.includes("API_KEY_INVALID");
+      (err.status === 401 ||
+        err.message.includes("API_KEY_INVALID") ||
+        err.message.includes("ACCESS_TOKEN_TYPE_UNSUPPORTED"));
     const geminiUnavailable = err instanceof ApiError && err.status === 503;
     const error = invalidApiKey
-      ? "Ключ Gemini недействителен. Проверь GEMINI_API_KEY в server/.env и перезапусти сервер."
+      ? "Ключ Gemini недействителен. Проверь переменную GEMINI_API_KEY в окружении backend."
       : geminiUnavailable
         ? "Gemini сейчас перегружен. Подожди немного и отправь сообщение ещё раз."
         : "ИИ сейчас недоступен. Попробуй ещё раз через минуту";
