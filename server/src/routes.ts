@@ -33,22 +33,33 @@ const toMessage = (r: MessageRow) => ({
 
 apiRouter.get("/messages", (_req, res) => {
   const rows = db
-    .prepare("SELECT * FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT 100")
+    .prepare(
+      "SELECT * FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT 100",
+    )
     .all(res.locals.userId) as MessageRow[];
   res.json(rows.reverse().map(toMessage));
 });
 
 apiRouter.post("/chat", async (req, res) => {
-  const parsed = z.object({ text: z.string().trim().min(1).max(2000) }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Сообщение пустое или слишком длинное" });
+  const parsed = z
+    .object({ text: z.string().trim().min(1).max(2000) })
+    .safeParse(req.body);
+  if (!parsed.success)
+    return res
+      .status(400)
+      .json({ error: "Сообщение пустое или слишком длинное" });
 
   const userId = res.locals.userId as number;
-  const user = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as UserRow;
+  const user = db
+    .prepare("SELECT * FROM users WHERE id = ?")
+    .get(userId) as UserRow;
   const text = parsed.data.text;
 
   const history = (
     db
-      .prepare("SELECT role, text FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT 12")
+      .prepare(
+        "SELECT role, text FROM messages WHERE user_id = ? ORDER BY id DESC LIMIT 12",
+      )
       .all(userId) as { role: "user" | "assistant"; text: string }[]
   ).reverse();
 
@@ -80,28 +91,46 @@ apiRouter.post("/chat", async (req, res) => {
   const save = db.transaction(() => {
     const u = db
       .prepare(
-        "INSERT INTO messages (user_id, role, text, language_ok, corrections_json) VALUES (?, 'user', ?, ?, ?)"
+        "INSERT INTO messages (user_id, role, text, language_ok, corrections_json) VALUES (?, 'user', ?, ?, ?)",
       )
-      .run(userId, text, result.language_ok ? 1 : 0, JSON.stringify(result.corrections));
+      .run(
+        userId,
+        text,
+        result.language_ok ? 1 : 0,
+        JSON.stringify(result.corrections),
+      );
     const userMsgId = Number(u.lastInsertRowid);
 
     const insMistake = db.prepare(
-      "INSERT INTO mistakes (user_id, message_id, original, corrected, type, explanation) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT INTO mistakes (user_id, message_id, original, corrected, type, explanation) VALUES (?, ?, ?, ?, ?, ?)",
     );
     for (const c of result.corrections) {
-      insMistake.run(userId, userMsgId, c.original, c.corrected, c.type, c.explanation);
+      insMistake.run(
+        userId,
+        userMsgId,
+        c.original,
+        c.corrected,
+        c.type,
+        c.explanation,
+      );
     }
 
     const a = db
       .prepare(
-        "INSERT INTO messages (user_id, role, text, language_ok, vocab_json) VALUES (?, 'assistant', ?, ?, ?)"
+        "INSERT INTO messages (user_id, role, text, language_ok, vocab_json) VALUES (?, 'assistant', ?, ?, ?)",
       )
-      .run(userId, result.reply, result.language_ok ? 1 : 0, JSON.stringify(result.vocabulary));
+      .run(
+        userId,
+        result.reply,
+        result.language_ok ? 1 : 0,
+        JSON.stringify(result.vocabulary),
+      );
 
     const insWord = db.prepare(
-      "INSERT OR IGNORE INTO vocabulary (user_id, word, meaning, example) VALUES (?, ?, ?, ?)"
+      "INSERT OR IGNORE INTO vocabulary (user_id, word, meaning, example) VALUES (?, ?, ?, ?)",
     );
-    for (const v of result.vocabulary) insWord.run(userId, v.word, v.meaning, v.example);
+    for (const v of result.vocabulary)
+      insWord.run(userId, v.word, v.meaning, v.example);
 
     return { userMsgId, assistantMsgId: Number(a.lastInsertRowid) };
   });
@@ -143,18 +172,17 @@ apiRouter.get("/mistakes", (_req, res) => {
       explanation: r.explanation,
       reviewed: !!r.reviewed,
       createdAt: r.created_at,
-    }))
+    })),
   );
 });
 
 apiRouter.post("/mistakes/:id/reviewed", (req, res) => {
   const parsed = z.object({ reviewed: z.boolean() }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Неверные данные" });
-  db.prepare("UPDATE mistakes SET reviewed = ? WHERE id = ? AND user_id = ?").run(
-    parsed.data.reviewed ? 1 : 0,
-    Number(req.params.id),
-    res.locals.userId
-  );
+  if (!parsed.success)
+    return res.status(400).json({ error: "Неверные данные" });
+  db.prepare(
+    "UPDATE mistakes SET reviewed = ? WHERE id = ? AND user_id = ?",
+  ).run(parsed.data.reviewed ? 1 : 0, Number(req.params.id), res.locals.userId);
   res.json({ ok: true });
 });
 
@@ -179,17 +207,16 @@ apiRouter.get("/vocab", (_req, res) => {
       meaning: r.meaning,
       example: r.example,
       learned: !!r.learned,
-    }))
+    })),
   );
 });
 
 apiRouter.post("/vocab/:id/learned", (req, res) => {
   const parsed = z.object({ learned: z.boolean() }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Неверные данные" });
-  db.prepare("UPDATE vocabulary SET learned = ? WHERE id = ? AND user_id = ?").run(
-    parsed.data.learned ? 1 : 0,
-    Number(req.params.id),
-    res.locals.userId
-  );
+  if (!parsed.success)
+    return res.status(400).json({ error: "Неверные данные" });
+  db.prepare(
+    "UPDATE vocabulary SET learned = ? WHERE id = ? AND user_id = ?",
+  ).run(parsed.data.learned ? 1 : 0, Number(req.params.id), res.locals.userId);
   res.json({ ok: true });
 });

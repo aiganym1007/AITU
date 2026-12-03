@@ -1,4 +1,9 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import {
+  ApiError,
+  GoogleGenAI,
+  Type,
+  type GenerateContentParameters,
+} from "@google/genai";
 import { LANG_NAMES, nextLevel, type Lang, type Level } from "./levels.js";
 
 let client: GoogleGenAI | null = null;
@@ -10,7 +15,12 @@ function getClient() {
 export interface TutorResult {
   language_ok: boolean;
   reply: string;
-  corrections: { original: string; corrected: string; type: string; explanation: string }[];
+  corrections: {
+    original: string;
+    corrected: string;
+    type: string;
+    explanation: string;
+  }[];
   vocabulary: { word: string; meaning: string; example: string }[];
 }
 
@@ -33,7 +43,13 @@ const responseSchema = {
           corrected: { type: Type.STRING },
           type: {
             type: Type.STRING,
-            enum: ["grammar", "spelling", "punctuation", "word_choice", "other"],
+            enum: [
+              "grammar",
+              "spelling",
+              "punctuation",
+              "word_choice",
+              "other",
+            ],
           },
           explanation: { type: Type.STRING },
         },
@@ -76,6 +92,34 @@ RULES
 5. Pick 3-5 useful words or phrases from your reply that are at or above the student's level. "word" in ${T}, "meaning" in ${E}, "example" is a short sentence in ${T}.
 6. Output ONLY JSON that matches the schema.`;
 }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const isRetryable = (err: unknown) =>
+  err instanceof ApiError && [429, 500, 503, 504].includes(err.status);
+
+// Пробует каждую модель 3 раза с растущей паузой, потом переходит к запасной
+async function generateWithRetry(
+  params: Omit<GenerateContentParameters, "model">,
+) {
+  const models = [
+    process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
+    process.env.GEMINI_FALLBACK_MODEL ?? "gemini-2.5-flash-lite",
+  ];
+  let lastErr: unknown;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await getClient().models.generateContent({ ...params, model });
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof ApiError && err.status === 404) break;
+        if (!isRetryable(err)) throw err;
+        await sleep(800 * 2 ** attempt + Math.random() * 300);
+      }
+    }
+  }
+  throw lastErr;
+}
 
 export async function askTutor(opts: {
   target: Lang;
@@ -95,11 +139,14 @@ export async function askTutor(opts: {
   // Gemini ждёт, что диалог начинается с user
   while (contents.length > 1 && contents[0].role === "model") contents.shift();
 
-  const response = await getClient().models.generateContent({
-    model: process.env.GEMINI_MODEL ?? "gemini-3.8-flash",
+  const response = await generateWithRetry({
     contents,
     config: {
-      systemInstruction: buildSystemPrompt(opts.target, opts.level, opts.explainLang),
+      systemInstruction: buildSystemPrompt(
+        opts.target,
+        opts.level,
+        opts.explainLang,
+      ),
       responseMimeType: "application/json",
       responseSchema,
       temperature: 0.7,
